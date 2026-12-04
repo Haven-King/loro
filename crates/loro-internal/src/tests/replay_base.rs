@@ -340,18 +340,19 @@ fn style_straddling_base_converges_in_every_import_order() {
         c.get_text("r").get_richtext_value()
     );
 
-    // Independent oracle: a checkout round-trip through the empty frontiers
-    // forces a full-history rebuild, so the trusted incremental result is
-    // compared against the rebuild path — not just against itself.
+    // Independent oracles: a fresh replica built from the whole history,
+    // and a checkout round-trip through the empty frontiers. A retreat
+    // trusts the tracker unless a replayed op deleted below-base content
+    // (spec Q11), so the round-trip need not take the rebuild path.
     let incremental = a.get_text("r").get_richtext_value();
+    let fresh = LoroDoc::new_auto_commit();
+    fresh
+        .import(&a.export(ExportMode::all_updates()).unwrap())
+        .unwrap();
+    assert_eq!(fresh.get_text("r").get_richtext_value(), incremental);
     let head = a.oplog_frontiers();
-    let oracle_before = FULL_TRACKER_REBUILD_COUNT.with(|c| c.get());
     a.checkout(&Frontiers::default()).unwrap();
     a.checkout(&head).unwrap();
-    assert!(
-        FULL_TRACKER_REBUILD_COUNT.with(|c| c.get()) > oracle_before,
-        "the oracle round-trip must take the rebuild path"
-    );
     assert_eq!(a.get_text("r").get_richtext_value(), incremental);
 }
 
@@ -403,16 +404,18 @@ fn criss_cross_sync_never_rebuilds_the_text_tracker() {
         "concurrent imports must not rebuild the tracker"
     );
 
-    // Independent oracle: force one rebuild via a checkout round-trip and
-    // compare it against the incrementally maintained state.
+    // Independent oracles: a fresh replica built from the whole history,
+    // and a checkout round-trip, compared against the incrementally
+    // maintained state (a retreat trusts the tracker: spec Q11).
     let incremental = a.get_text("r").get_richtext_value();
+    let fresh = LoroDoc::new_auto_commit();
+    fresh
+        .import(&a.export(ExportMode::all_updates()).unwrap())
+        .unwrap();
+    assert_eq!(fresh.get_text("r").get_richtext_value(), incremental);
     let head = a.oplog_frontiers();
     a.checkout(&crate::version::Frontiers::default()).unwrap();
     a.checkout(&head).unwrap();
-    assert!(
-        FULL_TRACKER_REBUILD_COUNT.with(|c| c.get()) > rebuilds_before,
-        "the oracle round-trip must take the rebuild path"
-    );
     assert_eq!(a.get_text("r").get_richtext_value(), incremental);
 }
 
@@ -521,7 +524,8 @@ fn straddling_walks_never_duplicate_style_entries() {
     let rebuilds_before = FULL_TRACKER_REBUILD_COUNT.with(|c| c.get());
     // Forward over a base that cuts between StyleStart and StyleEnd (the
     // fallback pushes), forward again (the fallback must reuse), retreat
-    // (rebuild replaces the table), forward again (reuse after a rebuild).
+    // (the tracker trusted: no replayed op deleted below-base content, spec
+    // Q11), forward again (reuse).
     for w in [[&f0, &f1], [&f1, &f2], [&f2, &f1], [&f1, &f2]] {
         let before = oplog.dag.frontiers_to_vv(w[0]).unwrap();
         let after = oplog.dag.frontiers_to_vv(w[1]).unwrap();
@@ -541,8 +545,8 @@ fn straddling_walks_never_duplicate_style_entries() {
     }
     assert_eq!(
         FULL_TRACKER_REBUILD_COUNT.with(|c| c.get()) - rebuilds_before,
-        1,
-        "only the retreating step may rebuild"
+        0,
+        "no step rebuilds: the retreat trusts the tracker"
     );
 }
 

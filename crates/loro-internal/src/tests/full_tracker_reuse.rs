@@ -67,6 +67,10 @@ fn repeated_undos_rebuild_the_text_tracker_once() {
     let before = rebuilds();
     for round in 0..10 {
         let expected = text.get_richtext_value();
+        // Deleting text older than the tracker's seed makes the undo's
+        // retreat restore part of its opaque span, which a seeded tracker
+        // must rebuild for; an undo of the insert alone would not.
+        text.delete_unicode(0, 1).unwrap();
         text.insert_unicode(round % 3, "typed").unwrap();
         doc.get_map("other").insert("round", round as i64).unwrap();
         doc.commit_then_renew();

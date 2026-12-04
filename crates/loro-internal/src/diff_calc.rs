@@ -2238,9 +2238,18 @@ impl DiffCalculatorTrait for RichtextDiffCalculator {
                     || (info.replay_base_vv == info.from_vv && !*source_not_in_op_context);
                 // A full tracker has no opaque span to distrust: it holds
                 // every op up to the replay base, and the replay added the
-                // rest up to both versions.
+                // rest up to both versions. A seeded one at or above a
+                // trustworthy base can only bring its opaque below-base span
+                // back on a retreat over a replayed op that deleted part of
+                // it (the list calculator's condition, spec L14). Style
+                // anchors need nothing more: every anchor a retreat restores
+                // or removes was replayed, so its op is in `styles`; an
+                // anchor below the base lies inside the opaque span, which
+                // stays whole unless `has_deleted_unknown`.
                 let should_rebuild = !oplog.shallow_since_vv().is_empty()
-                    || (full.is_none() && (has_retreat || !base_is_trustworthy));
+                    || (full.is_none()
+                        && (!base_is_trustworthy
+                            || (has_retreat && tracker.has_deleted_unknown())));
                 if should_rebuild {
                     // Richtext diffs can start from a tracker that only knows the replay-base
                     // state as unknown spans. Expressing a rollback or an import from a base
@@ -2297,13 +2306,13 @@ impl DiffCalculatorTrait for RichtextDiffCalculator {
 
                 let mut delta = DeltaRope::new();
                 for item in tracker.diff(info.from_vv, info.to_vv) {
-                    // `has_retreat` in `should_rebuild` is load-bearing for
-                    // this loop: a retreat is the only way to un-delete
-                    // below-base content, so a forward-only diff can never
-                    // emit the opaque span as an insert (which would abort in
-                    // `push_tracker_chunk`). A full tracker may retreat here:
-                    // its opaque span stands for no content, which no op
-                    // deletes.
+                    // `has_deleted_unknown` in `should_rebuild` is
+                    // load-bearing for this loop: a retreat over an op that
+                    // deleted below-base content is the only way to un-delete
+                    // it, so no other diff can emit the opaque span as an
+                    // insert (which would abort in `push_tracker_chunk`). A
+                    // full tracker may retreat here: its opaque span stands
+                    // for no content, which no op deletes.
                     #[cfg(debug_assertions)]
                     if let CrdtRopeDelta::Insert { chunk, .. } = &item {
                         debug_assert!(
