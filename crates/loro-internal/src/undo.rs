@@ -547,6 +547,10 @@ pub(crate) struct UndoManagerInner {
     max_stack_size: usize,
     max_undo_bytes: usize,
     exclude_origin_prefixes: Vec<Box<str>>,
+    /// Whether an import that brings this peer's own operations, past the last
+    /// one processed, is recorded as an undo step over them, as a local commit
+    /// is ([`UndoManager::set_record_own_imports`]).
+    record_own_imports: bool,
     last_popped_selection: Option<Vec<CursorWithPos>>,
     on_push: Option<OnPush>,
     on_pop: Option<OnPop>,
@@ -1744,6 +1748,7 @@ impl UndoManagerInner {
             max_stack_size: usize::MAX,
             max_undo_bytes: usize::MAX,
             exclude_origin_prefixes: vec![],
+            record_own_imports: false,
             last_popped_selection: None,
             on_pop: None,
             on_push: None,
@@ -2185,10 +2190,25 @@ impl UndoManager {
                 // (`undo::remap`).
                 let state_after = state_after_event(&doc_weak, event.event_meta);
                 let lock = MarkedUndoGuard::lock(&inner_clone, &dirty);
+                lock.borrow_mut().observe(
+                    &event.event_meta.state_from,
+                    state_after,
+                    |seen, from| missed_changes(&doc_weak, seen, from),
+                );
+                // This peer's own operations made elsewhere (a fork under the
+                // same peer) and imported: one step over them, as their local
+                // commit would have been.
+                if lock.borrow().record_own_imports && !lock.borrow().paused {
+                    let peer = peer_clone.load(std::sync::atomic::Ordering::Relaxed);
+                    let end = doc_weak
+                        .upgrade()
+                        .and_then(|doc| doc.oplog.lock().vv().get(&peer).copied());
+                    if let Some(end) = end.filter(|&end| end > lock.borrow().next_counter) {
+                        UndoManagerInner::record_checkpoint(&lock, end, Some(event));
+                        return;
+                    }
+                }
                 let mut inner = lock.borrow_mut();
-                inner.observe(&event.event_meta.state_from, state_after, |seen, from| {
-                    missed_changes(&doc_weak, seen, from)
-                });
 
                 {
                     let remap = remap_containers_clone.lock();
@@ -2351,6 +2371,15 @@ impl UndoManager {
             .borrow_mut()
             .exclude_origin_prefixes
             .push(prefix.into());
+    }
+
+    /// Records an import that brings this peer's own operations, past the
+    /// last one processed, as one undo step over them, as their local commit
+    /// would have been recorded: operations made on a fork under this peer and
+    /// imported back while this document has not moved. Off by default: an
+    /// import is another peer's change, composed into the stacks.
+    pub fn set_record_own_imports(&self, record: bool) {
+        self.lock_inner().borrow_mut().record_own_imports = record;
     }
 
     pub fn record_new_checkpoint(&self) -> LoroResult<()> {

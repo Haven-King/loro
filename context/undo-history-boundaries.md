@@ -98,3 +98,12 @@ and MovableList child revival. Imports touching a grouped container end the
 manual group, so overlapping remote edits are delivered after group end.
 `src/undo/split_span_tests.rs` checks the final bridge to latest and a large cut
 whose `fork()` has more than two history spans at decoded block boundaries.
+
+An import is another peer's change: it is composed into both stacks and
+records no item. `UndoManager::set_record_own_imports(true)` makes one
+exception, for a document whose own edits were made on a fork under the same
+peer and imported back while the document had not moved: an import that brings
+this peer's operations past `next_counter` is recorded as one item over them,
+through `record_checkpoint`, as their local commit would have been, under the
+import's origin. A paused manager records none. Rust only; the JS runtime's
+manager has no such switch. Coverage: `crates/loro/tests/undo_own_imports.rs`.

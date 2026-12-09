@@ -4681,6 +4681,14 @@ impl UndoManager {
         self.0.redo_count()
     }
 
+    /// Records an import that brings this peer's own operations, past the last
+    /// one processed, as one undo step over them, as their local commit would
+    /// have been: operations made on a fork under this peer and imported back
+    /// while this document has not moved. Off by default.
+    pub fn set_record_own_imports(&mut self, record: bool) {
+        self.0.set_record_own_imports(record)
+    }
+
     /// If a local event's origin matches the given prefix, it will not be recorded in the
     /// undo stack.
     pub fn add_exclude_origin_prefix(&mut self, prefix: &str) {
